@@ -144,6 +144,25 @@ test('analyzer reads a compacted tool-call-chunks record as output', () => {
   assert.equal(steps[0].verdict, 'progress')
 })
 
+test('the analyzer default matches the shipped schema default', async () => {
+  // The analyzer carries its own DEFAULT_CONFIG, so a schema change does not
+  // reach it automatically. When the reasoning period cap moved from 512 to
+  // 4096, the analyzer kept reporting `wouldBreak: false` for a 769-character
+  // period that the installed guard now cuts — the tool disagreed with the
+  // plugin it exists to replay. Pin the two together.
+  const plugin = await import(new URL('../lib/index.js', import.meta.url).href)
+  const shipped = plugin.Config({})
+  const file = writeSession([
+    { type: 'assistant/attempt', seq: 0, time: 0, data: { turn: 0, step: 0, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, STALLED]] }] } },
+  ])
+  const out = execFileSync(process.execPath, [ANALYZER, file, '--json'], { encoding: 'utf8' })
+  const analyzed = JSON.parse(out)
+  assert.equal(analyzed.config.maxRepeatedReasoningCycleChars, shipped.maxRepeatedReasoningCycleChars)
+  assert.equal(analyzed.config.minRepeatedReasoningCycleChars, shipped.minRepeatedReasoningCycleChars)
+  assert.equal(analyzed.config.maxRepeatedText, shipped.maxRepeatedText)
+  assert.equal(analyzed.config.maxRepeatedTextLineChars, shipped.maxRepeatedTextLineChars)
+})
+
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {
   const dir = scratchDir()
   const file = join(dir, 'session.jsonl')

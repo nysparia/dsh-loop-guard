@@ -81,7 +81,7 @@ const DEFAULT_CONFIG = {
   maxRepeatedText: 60,
   maxRepeatedCycleChars: 512,
   minRepeatedCycleChars: 256,
-  maxRepeatedReasoningCycleChars: 512,
+  maxRepeatedReasoningCycleChars: 4096,
   minRepeatedReasoningCycleChars: 512,
   maxRepeatedReasoningLineChars: 2048,
   minRepeatedReasoningLineCoverage: 0.6,
