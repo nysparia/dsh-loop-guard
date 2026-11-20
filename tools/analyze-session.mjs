@@ -151,8 +151,13 @@ function deltasFromChunkEvent(event) {
  *
  * The durable stream is a compacted record array, not raw chunks:
  *   - `{ type: 'chunk', time, chunk }` — one chunk, unchanged;
- *   - `{ type: 'text-chunks' | 'reasoning-chunks' | 'tool-call-chunks', texts:
- *      Array<[time, string]> }` — a run-length-compacted delta group.
+ *   - `{ type: 'text-chunks' | 'reasoning-chunks', texts: Array<[time, string]> }`
+ *     — a run-length-compacted delta group;
+ *   - `{ type: 'tool-call-chunks', args: Array<[time, string]> }` — the same
+ *     shape for tool arguments, but the payload field is `args`, NOT `texts`
+ *     (`AssistantStreamRecord` in `@deepseek-ai/dsh-llm`). Reading `texts` here
+ *     silently dropped every tool call, which made `hasOutput` false for every
+ *     ordinary "reasoning + tool call" step and reported it as `reasoning-only`.
  * Unknown record types are ignored rather than guessed at, so a future format
  * addition degrades to "fewer steps observed" instead of a wrong verdict.
  */
@@ -167,15 +172,23 @@ function deltasFromStreamEvent(event) {
       if (delta !== undefined) out.push(delta)
       continue
     }
+    // `tool-call-chunks` carries its payload in `args`, not `texts`.
+    if (record.type === 'tool-call-chunks') {
+      const args = record.args
+      if (!Array.isArray(args)) continue
+      for (const entry of args) {
+        const text = Array.isArray(entry) ? entry[1] : entry
+        out.push({ type: 'tool-call-delta', text: String(text ?? '') })
+      }
+      continue
+    }
     const texts = record.texts
     if (!Array.isArray(texts)) continue
     const type = record.type === 'text-chunks'
       ? 'text-delta'
       : record.type === 'reasoning-chunks'
         ? 'reasoning-delta'
-        : record.type === 'tool-call-chunks'
-          ? 'tool-call-delta'
-          : undefined
+        : undefined
     if (type === undefined) continue
     for (const entry of texts) {
       const text = Array.isArray(entry) ? entry[1] : entry

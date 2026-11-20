@@ -123,6 +123,27 @@ test('analyzer reads v2 assistant/attempt events with compacted stream records',
   assert.equal(steps[2].textChars, '{}'.length)
 })
 
+test('analyzer reads a compacted tool-call-chunks record as output', () => {
+  // `AssistantStreamRecord` gives `tool-call-chunks` an `args` payload, not
+  // `texts`. Reading `texts` dropped every tool call, so an ordinary
+  // "reasoning + tool call" step reported `hasOutput: false` and was judged
+  // `reasoning-only` — the exact shape the guard exists to distinguish from a
+  // real stall. Measured on real sessions: 25/68 and 50/218 steps were
+  // misreported as stalled before this fixture existed.
+  const attempt = (turn, step, stream) => ({ type: 'assistant/attempt', seq: 0, time: 0, data: { turn, step, stream } })
+  const file = writeSession([
+    attempt(0, 0, [
+      { type: 'reasoning-chunks', time0: 0, texts: [[0, STALLED]] },
+      { type: 'tool-call-chunks', time0: 1, index: 1, dt: [], id: 'c1', name: 'bash', args: ['{"command":', '"ls"}'] },
+    ]),
+  ])
+  const { steps } = run(file)
+  assert.equal(steps.length, 1)
+  assert.equal(steps[0].hasOutput, true, 'a tool call is output')
+  assert.equal(steps[0].textChars, '{"command":"ls"}'.length)
+  assert.equal(steps[0].verdict, 'progress')
+})
+
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {
   const dir = scratchDir()
   const file = join(dir, 'session.jsonl')
