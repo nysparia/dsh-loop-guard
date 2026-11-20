@@ -1063,6 +1063,48 @@ test('a synthetic 409-character period trips the shipped default', () => {
   assert.ok(at < text.length / 2, `must cut early, cut at ${at} of ${text.length}`)
 })
 
+test('a 769-character period trips the shipped default', () => {
+  // Regression for a real miss. A sweep of 340 sessions found a 769-character
+  // period repeated 56 times inside an 81,950-character reasoning call; the
+  // `512` cap could not see it, and the phrase-pool rule did not cover it
+  // either (repeated-line coverage 0.5485, below its 0.6 threshold), so the
+  // call ran to completion with no reaction at all.
+  const period = 769
+  let unit = ''
+  for (let i = 0; unit.length < period; i++) unit += `Step ${i} revisits the parser at offset ${i * 31}.\n\n`
+  unit = unit.slice(0, period)
+  assert.ok(new Set(unit).size >= 2, 'the period must vary')
+  const text = unit.repeat(56)
+
+  // Invisible to the old cap, visible to the shipped one.
+  assert.equal(trailingCycle(text, 512, 512), 0, 'a 769-period bleed must be invisible to maxPeriod 512')
+  assert.ok(trailingCycle(text, 4096, 512) > 0, 'and visible to the shipped cap')
+
+  const shipped = plugin.Config({})
+  const at = trip(text, shipped)
+  assert.ok(at > 0, 'the shipped default must cut a 769-character-period bleed')
+  assert.ok(at < text.length / 2, `must cut early, cut at ${at} of ${text.length}`)
+})
+
+test('raising the period cap never cuts later', () => {
+  // `trailingCycle` tries periods in ascending order and returns the first that
+  // qualifies, so a larger bound can only add periods the smaller one could not
+  // reach. This pins that monotonicity: for every shape below, the 4096 cap must
+  // fire at or before the 512 cap.
+  const shapes = []
+  for (const period of [12, 89, 172, 409, 545, 769, 2112, 3480, 3676]) {
+    let unit = ''
+    for (let i = 0; unit.length < period; i++) unit += `Step ${i} revisits the parser at offset ${i * 31}.\n\n`
+    shapes.push(unit.slice(0, period).repeat(40))
+  }
+  for (const text of shapes) {
+    const a = trailingCycle(text, 512, 512)
+    const b = trailingCycle(text, 4096, 512)
+    if (a > 0) assert.ok(b > 0, 'a period the 512 cap sees must stay visible at 4096')
+    assert.ok(a === 0 || b <= a, `the larger cap must not cut later (512=${a}, 4096=${b})`)
+  }
+})
+
 test('the correction sends the model back to its task, not to a conclusion', async () => {
   // Regression for a real derailment. The original wording ended with "state the
   // conclusion once, briefly, and then either call a tool or finish the answer",
@@ -1086,14 +1128,17 @@ test('the correction sends the model back to its task, not to a conclusion', asy
 /* -------------------------------------------------------------------------- */
 
 test('the schema ships the reasoning rule on, with its calibrated defaults', () => {
-  const resolved = plugin.Config(CONFIG)
-  assert.equal(resolved.maxRepeatedReasoningCycleChars, 512)
-  assert.equal(resolved.minRepeatedReasoningCycleChars, 512)
+  // Assert the SHIPPED default, not the suite's own CONFIG: `CONFIG` pins the
+  // cap explicitly, so resolving it would test the fixture rather than the
+  // schema. The default is what every deployment gets without a profile layer.
+  const shipped = plugin.Config({})
+  assert.equal(shipped.maxRepeatedReasoningCycleChars, 4096)
+  assert.equal(shipped.minRepeatedReasoningCycleChars, 512)
 })
 
 test('the schema accepts the reasoning keys and applies their defaults', () => {
   const resolved = plugin.Config({ ...CONFIG, maxRepeatedReasoningCycleChars: undefined, minRepeatedReasoningCycleChars: undefined })
-  assert.equal(resolved.maxRepeatedReasoningCycleChars, 512)
+  assert.equal(resolved.maxRepeatedReasoningCycleChars, 4096)
   assert.equal(resolved.minRepeatedReasoningCycleChars, 512)
 })
 

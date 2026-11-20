@@ -293,6 +293,20 @@ export interface Config {
    * had to be aborted by hand — the exact failure the rule exists to prevent.
    * A too-low period cap fails silently, so it must sit above every observed
    * period rather than at the middle of the ones seen so far.
+   *
+   * Raised to `4096` after a sweep of 340 real sessions (44,558 model calls):
+   * the same failure recurred at periods the `512` cap could not see — 545,
+   * 769, 2112, 3480 and 3676 characters. Four of those were caught late by the
+   * phrase-pool rule instead, and one (a 769-character period repeated 56 times
+   * in an 81,950-character call) was missed entirely, because its repeated-line
+   * coverage was 0.5485, below that rule's 0.6 threshold.
+   *
+   * Raising the cap cannot cut later: `trailingCycle` tries periods in ascending
+   * order and returns the first that qualifies, so a larger bound only adds
+   * periods the smaller one could not reach. Measured over the same 44,558
+   * calls, `4096` moved four cuts earlier (by 17k-45k characters), added three
+   * detections, and moved none later. The cost is CPU, not tokens: 0.24 ms per
+   * call at `512` versus 0.63 ms at `4096` across the whole corpus.
    */
   maxRepeatedReasoningCycleChars?: number
   /**
