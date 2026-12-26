@@ -161,6 +161,18 @@ test('the analyzer default matches the shipped schema default', async () => {
   assert.equal(analyzed.config.minRepeatedReasoningCycleChars, shipped.minRepeatedReasoningCycleChars)
   assert.equal(analyzed.config.maxRepeatedText, shipped.maxRepeatedText)
   assert.equal(analyzed.config.maxRepeatedTextLineChars, shipped.maxRepeatedTextLineChars)
+  assert.equal(analyzed.config.maxRepeatedReasoningRunChars, shipped.maxRepeatedReasoningRunChars)
+})
+
+test('the analyzer reports a single-character run as reasoning-run', () => {
+  const file = writeSession([
+    { type: 'assistant/attempt', seq: 0, time: 0, data: { turn: 0, step: 0, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+  ])
+  const { steps } = run(file)
+  assert.equal(steps.length, 1)
+  assert.equal(steps[0].wouldBreak, true)
+  assert.equal(steps[0].wouldBreakBy, 'reasoning-run')
+  assert.equal(steps[0].brokeIn, 'reasoning')
 })
 
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {

@@ -35,6 +35,13 @@ test('a single-character run trips the shipped default', () => {
   assert.equal(breaker.repeatedChars, 2048)
 })
 
+test('the threshold is exact: 2047 does not trip, 2048 does', () => {
+  assert.equal(trip('好'.repeat(2047)), null)
+  const breaker = trip('好'.repeat(2048))
+  assert.ok(breaker)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
 test('divider characters are not treated as a run', () => {
   for (const ch of ['=', '-', '_', '*', '#', '.', '~', '─', '═', '━', '—', '…']) {
     assert.equal(trip(ch.repeat(4096)), null, `${ch} must not trip`)
@@ -62,6 +69,22 @@ test('a different character resets the run', () => {
     assert.equal(breaker.push(piece), false)
   }
   assert.equal(breaker.tripped, false)
+})
+
+test('a delta with a different prefix resets the run to its own trailing run', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  assert.equal(breaker.push('好'.repeat(1500)), false)
+  // The delta starts with a different character, so the run is only its own
+  // trailing 1500 好, not 3000.
+  assert.equal(breaker.push('x' + '好'.repeat(1500)), false)
+  assert.equal(breaker.tripped, false)
+})
+
+test('a divider run does not mask a later non-divider run', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  assert.equal(breaker.push('='.repeat(3000)), false)
+  assert.equal(breaker.push('好'.repeat(2048)), true)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
 })
 
 /** A host that captures what the plugin does to a live stream. */
