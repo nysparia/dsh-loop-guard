@@ -511,7 +511,7 @@ const LINE_MIN_CHARS = 2
  * template for this reason; the run rule has to make the same exception
  * explicitly, because it does not go through `trailingCycle`.
  */
-const DIVIDER_CHARS = new Set([
+export const DIVIDER_CHARS = new Set([
   '=', '-', '_', '*', '#', '.', '~', '+', '|', ':', ';', '/', '\\',
   ' ', '\t', '\n', '\r', '\u00a0', '\u3000',
   '─', '═', '━', '│', '┃', '┄', '┅', '┆', '┇', '┈', '┉', '┊', '┋',

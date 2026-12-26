@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import * as plugin from '../lib/index.js'
-import { ReasoningLoopBreaker } from '../lib/index.js'
+import { ReasoningLoopBreaker, TextRepetitionDetector, DIVIDER_CHARS } from '../lib/index.js'
 
 const SHIPPED = plugin.Config({})
 
@@ -47,8 +47,8 @@ test('the threshold is exact: 2047 does not trip, 2048 does', () => {
 })
 
 test('divider characters are not treated as a run', () => {
-  for (const ch of ['=', '-', '_', '*', '#', '.', '~', '─', '═', '━', '—', '…']) {
-    assert.equal(trip(ch.repeat(4096)), null, `${ch} must not trip`)
+  for (const ch of DIVIDER_CHARS) {
+    assert.equal(trip(ch.repeat(4096)), null, `${JSON.stringify(ch)} must not trip`)
   }
 })
 
@@ -89,6 +89,11 @@ test('a divider run does not mask a later non-divider run', () => {
   assert.equal(breaker.push('='.repeat(3000)), false)
   assert.equal(breaker.push('好'.repeat(2048)), true)
   assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
+test('the run rule is reasoning-only: visible text is not cut by it', () => {
+  const breaker = new TextRepetitionDetector(SHIPPED)
+  assert.equal(breaker.push('好'.repeat(4096)), false)
 })
 
 /** A host that captures what the plugin does to a live stream. */
@@ -142,4 +147,36 @@ test('a single-character run is cut mid-stream with a stop finish', async () => 
   assert.equal(steered.length, 1)
   assert.match(steered[0].content[0].text, /思考内容/)
   assert.ok(warnings.some((w) => w.includes('reasoning-run')))
+})
+
+test('`breakCorrection: false` still cuts but says nothing', async () => {
+  const { stream, steered } = host({ breakCorrection: false })
+  const out = await drive(stream, reasoningChunks('好'.repeat(4096)))
+  assert.equal(out.at(-1).type, 'finish')
+  assert.equal(steered.length, 0)
+})
+
+test('resumeAfterBreak re-enters the model after the turn is idle', async () => {
+  const followups = []
+  let resolveIdle
+  const idle = new Promise((r) => { resolveIdle = r })
+  const agent = {
+    inject: () => {},
+    steer: () => {},
+    cancel: () => {},
+    whenIdle: () => idle,
+    followup: (m) => followups.push(m),
+  }
+  let stream = null
+  const ctx = {
+    logger: { warn: () => {}, debug: () => {}, info: () => {}, error: () => {} },
+    agents: { get: () => agent },
+    on: (event, listener) => { if (event === 'llm/stream') stream = listener },
+  }
+  plugin.apply(ctx, { ...SHIPPED, resumeAfterBreak: true, breakCorrection: false })
+  await drive(stream, reasoningChunks('好'.repeat(4096)))
+  assert.equal(followups.length, 0, 'no wake while the turn is still unwinding')
+  resolveIdle()
+  await new Promise((r) => setImmediate(r))
+  assert.equal(followups.length, 1, 'exactly one continuation after idle')
 })
