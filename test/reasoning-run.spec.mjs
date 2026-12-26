@@ -28,6 +28,10 @@ test('the shipped default enables the single-character run rule at 2048', () => 
   assert.equal(SHIPPED.maxRepeatedReasoningRunChars, 2048)
 })
 
+test('the schema rejects a negative run threshold', () => {
+  assert.throws(() => plugin.Config({ maxRepeatedReasoningRunChars: -1 }))
+})
+
 test('a single-character run trips the shipped default', () => {
   const breaker = trip('好'.repeat(4096))
   assert.ok(breaker, 'a 4096-character run of 好 must trip')
@@ -131,6 +135,11 @@ test('a single-character run is cut mid-stream with a stop finish', async () => 
   assert.equal(out.at(-1).type, 'finish')
   assert.equal(out.at(-1).reason.kind, 'stop')
   assert.ok(out.some((c) => c.type === 'block-end'))
+  const emitted = out
+    .filter((c) => c.type === 'reasoning-delta')
+    .reduce((n, c) => n + c.text.length, 0)
+  assert.equal(emitted, 2048, 'the cut lands at the threshold, not at the end')
   assert.equal(steered.length, 1)
+  assert.match(steered[0].content[0].text, /思考内容/)
   assert.ok(warnings.some((w) => w.includes('reasoning-run')))
 })
