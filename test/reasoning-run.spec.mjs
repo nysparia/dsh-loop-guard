@@ -96,6 +96,43 @@ test('the run rule is reasoning-only: visible text is not cut by it', () => {
   assert.equal(breaker.push('好'.repeat(4096)), false)
 })
 
+test('the run rule works with the cycle and line rules disabled', () => {
+  const config = { ...SHIPPED, maxRepeatedReasoningCycleChars: 0, maxRepeatedReasoningLineChars: 0 }
+  const breaker = trip('好'.repeat(4096), config)
+  assert.ok(breaker)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
+test('the run rule trips exactly once', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  let trips = 0
+  for (let i = 0; i < 4096; i += 32) {
+    if (breaker.push('好'.repeat(32))) trips++
+  }
+  assert.equal(trips, 1)
+})
+
+test('single-character deltas still trip', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  let tripped = false
+  for (let i = 0; i < 2048; i++) {
+    if (breaker.push('好')) { tripped = true; break }
+  }
+  assert.ok(tripped)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
+test('an empty delta is a no-op', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  assert.equal(breaker.push(''), false)
+  assert.equal(breaker.emittedChars, 0)
+  assert.equal(breaker.tripped, false)
+})
+
+test('the schema rejects a non-integer run threshold', () => {
+  assert.throws(() => plugin.Config({ maxRepeatedReasoningRunChars: 1.5 }))
+})
+
 /** A host that captures what the plugin does to a live stream. */
 function host(overrides = {}) {
   const config = { ...SHIPPED, ...overrides }
@@ -179,4 +216,22 @@ test('resumeAfterBreak re-enters the model after the turn is idle', async () => 
   resolveIdle()
   await new Promise((r) => setImmediate(r))
   assert.equal(followups.length, 1, 'exactly one continuation after idle')
+})
+
+test('an open tool-call block aborts the run break instead of committing it', async () => {
+  const { stream, warnings } = host()
+  const prefix = Array.from({ length: 20 }, (_, i) =>
+    `Line ${i} inspects the parser entry at offset ${i * 37} and notes case ${i % 3}. `,
+  ).join('')
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    ...reasoningChunks(prefix, 32, 0).slice(1),
+    { type: 'block-start', index: 1, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 1, id: 'call-1', name: 'read', argumentsDelta: '{"file_pa' },
+    ...reasoningChunks('好'.repeat(4096), 32, 0).slice(1),
+  ]
+  const out = await drive(stream, chunks)
+  assert.ok(!out.some((c) => c.type === 'finish'), 'no finish may be synthesized')
+  assert.equal(out.at(-1).type, 'reasoning-delta', 'the stream must be left running')
+  assert.ok(warnings.some((w) => w.includes('non-text block is open')))
 })
