@@ -387,6 +387,18 @@ export interface Config {
    */
   minRepeatedReasoningLineConcentration?: number
   /**
+   * A run of one repeated character in **reasoning** that ends the stream.
+   * Default `2048`, `0` disables the rule.
+   *
+   * The cycle rule refuses a one-character template on purpose: a run of `=`
+   * or `-` is a legitimate divider in generated documents. That leaves a blind
+   * spot for a model that degrades into a single character repeated contiguously
+   * (`好好好好...`), which has period 1 and no line structure. This rule covers
+   * that shape and excludes the divider characters that motivated the cycle
+   * rule's guard.
+   */
+  maxRepeatedReasoningRunChars?: number
+  /**
    * Repeated-LINE characters in the call's **visible output** that end the stream
    * — the phrase-pool rule for text, mirroring
    * {@link Config.maxRepeatedReasoningLineChars}. `0` disables it. Default `2048`.
@@ -492,13 +504,31 @@ const CYCLE_CHECK_STRIDE = 32
 const LINE_MIN_CHARS = 2
 
 /**
+ * Characters that form legitimate divider lines in generated documents.
+ *
+ * A one-character run of these is a horizontal rule, a table border, or a
+ * separator — not a loop. The cycle rule already refuses a one-character
+ * template for this reason; the run rule has to make the same exception
+ * explicitly, because it does not go through `trailingCycle`.
+ */
+const DIVIDER_CHARS = new Set([
+  '=', '-', '_', '*', '#', '.', '~', '+', '|', ':', ';', '/', '\\',
+  ' ', '\t', '\n', '\r', '\u00a0', '\u3000',
+  '─', '═', '━', '│', '┃', '┄', '┅', '┆', '┇', '┈', '┉', '┊', '┋',
+  '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼',
+  '╔', '╗', '╚', '╝', '╠', '╣', '╦', '╩', '╬',
+  '╭', '╮', '╯', '╰', '╱', '╲', '╳',
+  '—', '–', '‒', '―', '−', '…', '⋯', '·', '•',
+])
+
+/**
  * Which detector ended a call, for the log line, the notice noun and tests.
  *
  * `identical-chunks` and `repeating-cycle` watch visible output;
- * `reasoning-cycle` and `reasoning-lines` watch reasoning under the two
- * complementary rules described on {@link ReasoningLoopBreaker}.
+ * `reasoning-cycle`, `reasoning-lines` and `reasoning-run` watch reasoning
+ * under the complementary rules described on {@link ReasoningLoopBreaker}.
  */
-export type BreakRule = 'identical-chunks' | 'repeating-cycle' | 'reasoning-cycle' | 'reasoning-lines' | 'text-lines'
+export type BreakRule = 'identical-chunks' | 'repeating-cycle' | 'reasoning-cycle' | 'reasoning-lines' | 'reasoning-run' | 'text-lines'
 
 /**
  * The phrase-pool accumulator shared by the reasoning and visible-output rules.
@@ -1015,11 +1045,15 @@ export class ReasoningLoopBreaker {
   private chars = 0
   private reasoning = ''
   private lastCycleCheck = 0
-  private trippedRule: 'reasoning-cycle' | 'reasoning-lines' | undefined
+  private trippedRule: 'reasoning-cycle' | 'reasoning-lines' | 'reasoning-run' | undefined
   /** The phrase-pool accumulator for the `reasoning-lines` rule. */
   private readonly pool = new PhrasePool()
   /** Repetition size recorded by whichever rule tripped. */
   private repeated = 0
+  /** Last character seen, for the single-character run rule. */
+  private tailChar = ''
+  /** Length of the trailing run of `tailChar`. */
+  private tailRun = 0
 
   /**
    * @param config - the resolved plugin configuration.
@@ -1032,7 +1066,7 @@ export class ReasoningLoopBreaker {
   }
 
   /** Which rule fired, for the log line and for tests. */
-  get trippedBy(): 'reasoning-cycle' | 'reasoning-lines' | undefined {
+  get trippedBy(): 'reasoning-cycle' | 'reasoning-lines' | 'reasoning-run' | undefined {
     return this.trippedRule
   }
 
@@ -1048,7 +1082,8 @@ export class ReasoningLoopBreaker {
    * Each rule reports its own measure:
    *
    *  - `reasoning-lines` -> {@link lineRepeat}, the mass sitting in repeated lines;
-   *  - `reasoning-cycle` -> the periodic span {@link trailingCycle} returned.
+   *  - `reasoning-cycle` -> the periodic span {@link trailingCycle} returned;
+   *  - `reasoning-run` -> the length of the trailing single-character run.
    */
   get repeatedChars(): number {
     return this.repeated
@@ -1069,6 +1104,7 @@ export class ReasoningLoopBreaker {
     if (this.broken) return false
     this.chars += text.length
     this.reasoning += text
+    this.updateTailRun(text)
     if (this.pushLines(text)) {
       this.broken = true
       this.trippedRule = 'reasoning-lines'
@@ -1076,6 +1112,14 @@ export class ReasoningLoopBreaker {
       // lines seen more than once. Reporting `chars` here instead would claim the
       // call's entire length was repetition.
       this.repeated = this.pool.repeatedChars
+      return true
+    }
+    if (this.config.maxRepeatedReasoningRunChars > 0
+      && this.tailRun >= this.config.maxRepeatedReasoningRunChars
+      && !DIVIDER_CHARS.has(this.tailChar)) {
+      this.broken = true
+      this.trippedRule = 'reasoning-run'
+      this.repeated = this.tailRun
       return true
     }
     if (this.config.maxRepeatedReasoningCycleChars <= 0) return false
@@ -1099,6 +1143,27 @@ export class ReasoningLoopBreaker {
       this.config.minRepeatedReasoningCycleChars,
     ) || span
     return true
+  }
+
+  /**
+   * Fold one delta into the trailing single-character run.
+   *
+   * Only the delta's own trailing run is walked, so the cost is O(1) for the
+   * usual short delta and O(delta length) in the worst case — never a rescan of
+   * the accumulated reasoning. The run is only extended when the whole delta is
+   * the same character as the previous tail; otherwise the delta's own trailing
+   * run is the new run.
+   *
+   * @param text - the delta's text.
+   */
+  private updateTailRun(text: string): void {
+    if (text.length === 0) return
+    const last = text.charAt(text.length - 1)
+    let run = 1
+    while (run < text.length && text[text.length - 1 - run] === last) run++
+    if (run === text.length && last === this.tailChar) this.tailRun += run
+    else this.tailRun = run
+    this.tailChar = last
   }
 
   /**

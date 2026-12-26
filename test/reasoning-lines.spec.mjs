@@ -57,6 +57,7 @@ const LINES_ONLY = {
   maxRepeatedText: 0,
   maxRepeatedCycleChars: 0,
   maxRepeatedReasoningCycleChars: 0,
+  maxRepeatedReasoningRunChars: 0,
 }
 
 /** The line rule with its concentration guard disabled (pre-fix behaviour). */

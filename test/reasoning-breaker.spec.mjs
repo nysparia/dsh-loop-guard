@@ -63,6 +63,7 @@ const CONFIG = {
   // about the verbatim-cycle rule alone.
   maxRepeatedReasoningLineChars: 0,
   minRepeatedReasoningLineCoverage: 0.6,
+  maxRepeatedReasoningRunChars: 0,
   breakCode: 'REPETITIVE_OUTPUT',
   breakCorrection: true,
 }

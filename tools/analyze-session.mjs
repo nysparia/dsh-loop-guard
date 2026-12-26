@@ -86,6 +86,7 @@ const DEFAULT_CONFIG = {
   maxRepeatedReasoningLineChars: 2048,
   minRepeatedReasoningLineCoverage: 0.6,
   minRepeatedReasoningLineConcentration: 4,
+  maxRepeatedReasoningRunChars: 2048,
   maxRepeatedTextLineChars: 2048,
   minRepeatedTextLineCoverage: 0.6,
   minRepeatedTextLineConcentration: 4,
@@ -430,6 +431,7 @@ if (asJson) {
   const byCycle = report.filter(r => r.wouldBreakBy === 'repeating-cycle').length
   const byTextLines = report.filter(r => r.wouldBreakBy === 'text-lines').length
   const byReasoning = report.filter(r => r.brokeIn === 'reasoning').length
+  const byReasoningRun = report.filter(r => r.wouldBreakBy === 'reasoning-run').length
   console.log(`intra-call repetition: ${broken} call(s) would be cut mid-stream `
     + `(${byChunks} by identical chunks, maxRepeatedText = ${config.maxRepeatedText}; `
     + `${byCycle} by a repeating cycle, maxRepeatedCycleChars = ${config.maxRepeatedCycleChars}, `
@@ -437,7 +439,9 @@ if (asJson) {
     + `${byTextLines} by a repeated phrase pool, maxRepeatedTextLineChars = ${config.maxRepeatedTextLineChars})`)
   console.log(`reasoning-side breaks: ${byReasoning} call(s) `
     + `(maxRepeatedReasoningCycleChars = ${config.maxRepeatedReasoningCycleChars}, `
-    + `maxRepeatedReasoningLineChars = ${config.maxRepeatedReasoningLineChars})`)
+    + `maxRepeatedReasoningLineChars = ${config.maxRepeatedReasoningLineChars}, `
+    + `maxRepeatedReasoningRunChars = ${config.maxRepeatedReasoningRunChars}; `
+    + `${byReasoningRun} by a single-character run)`)
   if (byCycle === 0 && byChunks === 0 && report.some(r => r.repeatedRun > 1)) {
     const worst = Math.max(...report.map(r => r.repeatedRun))
     console.log(`  (the longest identical-chunk run seen was ${worst}; lower --max-repeated-text to cut such calls)`)

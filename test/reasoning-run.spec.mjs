@@ -1,0 +1,113 @@
+/**
+ * The single-character run rule (`reasoning-run`).
+ *
+ * `reasoning-cycle` refuses a one-character template on purpose: a run of `=`
+ * or `-` is a legitimate divider in generated documents. That leaves a blind
+ * spot for a model that degrades into a single character repeated contiguously
+ * (`好好好好...`), which has period 1 and no line structure. This rule covers
+ * that shape and excludes the divider characters that motivated the cycle
+ * rule's guard.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import * as plugin from '../lib/index.js'
+import { ReasoningLoopBreaker } from '../lib/index.js'
+
+const SHIPPED = plugin.Config({})
+
+/** Feed a reasoning text through the breaker at a fixed chunk size. */
+function trip(text, config = SHIPPED, size = 32) {
+  const breaker = new ReasoningLoopBreaker(config)
+  const pieces = text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) || []
+  for (const piece of pieces) if (breaker.push(piece)) return breaker
+  return null
+}
+
+test('the shipped default enables the single-character run rule at 2048', () => {
+  assert.equal(SHIPPED.maxRepeatedReasoningRunChars, 2048)
+})
+
+test('a single-character run trips the shipped default', () => {
+  const breaker = trip('好'.repeat(4096))
+  assert.ok(breaker, 'a 4096-character run of 好 must trip')
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+  assert.equal(breaker.repeatedChars, 2048)
+})
+
+test('divider characters are not treated as a run', () => {
+  for (const ch of ['=', '-', '_', '*', '#', '.', '~', '─', '═', '━', '—', '…']) {
+    assert.equal(trip(ch.repeat(4096)), null, `${ch} must not trip`)
+  }
+})
+
+test('`maxRepeatedReasoningRunChars: 0` disables the rule', () => {
+  const config = { ...SHIPPED, maxRepeatedReasoningRunChars: 0 }
+  assert.equal(trip('好'.repeat(4096), config), null)
+})
+
+test('a run split across deltas still trips', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  let tripped = false
+  for (let i = 0; i < 4096; i += 7) {
+    if (breaker.push('好'.repeat(7))) { tripped = true; break }
+  }
+  assert.ok(tripped)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
+test('a different character resets the run', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  for (const piece of ['好'.repeat(1000), 'x', '好'.repeat(1000)]) {
+    assert.equal(breaker.push(piece), false)
+  }
+  assert.equal(breaker.tripped, false)
+})
+
+/** A host that captures what the plugin does to a live stream. */
+function host(overrides = {}) {
+  const config = { ...SHIPPED, ...overrides }
+  const steered = []
+  const warnings = []
+  const agent = {
+    inject: () => {},
+    steer: (m) => steered.push(m),
+    cancel: () => {},
+  }
+  let stream = null
+  const ctx = {
+    logger: { warn: (m) => warnings.push(m), debug: () => {}, info: () => {}, error: () => {} },
+    agents: { get: () => agent },
+    on: (event, listener) => { if (event === 'llm/stream') stream = listener },
+  }
+  plugin.apply(ctx, config)
+  assert.equal(typeof stream, 'function')
+  return { stream, steered, warnings }
+}
+
+/** Drive the wrapper with a chunk sequence and collect everything it yields. */
+async function drive(stream, chunks) {
+  const options = markAgentLoopRequest({ sessionId: 's1' })
+  const out = []
+  for await (const chunk of stream(options, async function* source() { for (const c of chunks) yield c })) {
+    out.push(chunk)
+  }
+  return out
+}
+
+/** A realistic reasoning stream: one `block-start`, then indexed deltas. */
+function reasoningChunks(text, size = 32, index = 0) {
+  const deltas = (text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) || [])
+    .map((t) => ({ type: 'reasoning-delta', index, text: t }))
+  return [{ type: 'block-start', index, blockType: 'reasoning' }, ...deltas]
+}
+
+test('a single-character run is cut mid-stream with a stop finish', async () => {
+  const { stream, steered, warnings } = host()
+  const out = await drive(stream, reasoningChunks('好'.repeat(4096)))
+  assert.equal(out.at(-1).type, 'finish')
+  assert.equal(out.at(-1).reason.kind, 'stop')
+  assert.ok(out.some((c) => c.type === 'block-end'))
+  assert.equal(steered.length, 1)
+  assert.ok(warnings.some((w) => w.includes('reasoning-run')))
+})

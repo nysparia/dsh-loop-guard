@@ -205,6 +205,7 @@ export const Config: z<ConfigShape> = z.object({
   maxRepeatedReasoningLineChars: z.number().step(1).min(0).default(2048),
   minRepeatedReasoningLineCoverage: z.number().min(0).max(1).default(0.6),
   minRepeatedReasoningLineConcentration: z.number().min(0).default(4),
+  maxRepeatedReasoningRunChars: z.number().step(1).min(0).default(2048),
   maxRepeatedTextLineChars: z.number().step(1).min(0).default(2048),
   minRepeatedTextLineCoverage: z.number().min(0).max(1).default(0.6),
   minRepeatedTextLineConcentration: z.number().min(0).default(4),
