@@ -854,6 +854,10 @@ export class LoopDetector {
   takeBreakFire(): boolean {
     if (this.fires >= this.config.maxFires) return false
     this.fires += 1
+    // A break is a reaction to the current run, so the next call starts a fresh
+    // run instead of inheriting the stalled count and firing a second time.
+    this.stalled = 0
+    this.lastReason = undefined
     return true
   }
 

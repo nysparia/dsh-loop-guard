@@ -588,6 +588,23 @@ test('mid-stream breaks respect maxFires', async () => {
   assert.equal(steered.length, 2, 'the per-agent reaction budget caps mid-stream breaks')
 })
 
+test('a mid-stream break resets the stalled run', async () => {
+  // A break is a reaction to the current run. Without resetting the stalled
+  // count, the next call inherits it and the post-call detector fires a second
+  // time for the same run.
+  const steered = []
+  const agent = { steer: (m) => steered.push(m), inject: () => {}, cancel: () => {} }
+  const { ctx, listeners } = chainContext(agent)
+  plugin.apply(ctx, CONFIG)
+  const options = markAgentLoopRequest({ sessionId: 's1', provider: 'p', model: 'm', messages: [] })
+  const plain = randomBytes(3000).toString('base64')
+  await runChain(listeners, options, () => reasoningStream(plain))
+  await runChain(listeners, options, () => reasoningStream(plain))
+  await runChain(listeners, options, () => reasoningStream(BLEED))
+  await runChain(listeners, options, () => reasoningStream(plain))
+  assert.equal(steered.length, 1, 'the break must reset the stalled run')
+})
+
 test('resumeAfterBreak is off by default', async () => {
   const agent = resumeAgent()
   const { ctx, listeners } = chainContext(agent)
