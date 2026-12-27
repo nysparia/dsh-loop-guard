@@ -537,6 +537,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
    */
   function breakStream(
     agent: GuardableAgent,
+    detector: LoopDetector,
     repeated: number,
     rule: BreakRule,
     open: readonly { index: number; blockType: string; text: string }[],
@@ -554,6 +555,13 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
       ctx.logger.warn(`loop-guard: repetition detected but a non-text block is open; not breaking (rule: ${rule})`)
       return null
     }
+    // The breakers are per-call, so without a shared budget a model that loops
+    // on every call would be cut and steered forever. `maxFires` is documented
+    // as the per-agent reaction cap, so a mid-stream break consumes one too.
+    if (!detector.takeBreakFire()) {
+      ctx.logger.warn(`loop-guard: repetition detected but the reaction budget is exhausted; not breaking (rule: ${rule})`)
+      return null
+    }
     const lang = readLanguage(ctx)
     const s = stringsFor(lang)
     const what = whatFor(lang, rule)
@@ -565,7 +573,13 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
     // is yielded. The `whenIdle()` promise is captured here, synchronously, so
     // it observes this turn's completion; awaiting it later (from the break
     // path) would race the very wind-down it needs to follow.
-    if (config.resumeAfterBreak) scheduleResume(agent, s.correction(what, repeated), s.breakSummary(what, repeated))
+    // `breakCorrection` already steers the agent, which opens the next turn and
+    // claims that message. Scheduling a follow-up as well would deliver the same
+    // correction twice (once as the steer, once after the turn goes idle), so
+    // the automatic continuation is only needed when the steer is off.
+    if (config.resumeAfterBreak && !config.breakCorrection) {
+      scheduleResume(agent, s.correction(what, repeated), s.breakSummary(what, repeated))
+    }
     const out: StreamChunk[] = []
     for (const block of open) {
       // `block-end` wins over the accumulated deltas (`BlockAssembler.assemble`
@@ -651,7 +665,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
         // finish, and its breaker already reacted.
         if (chunk.type === 'text-delta' && textBreaker.push(chunk.text)) {
           // `return` here ends the generator — this is not the C# `yield break`.
-          const tail = breakStream(agent, textBreaker.repeatedChars, textBreaker.trippedBy ?? 'identical-chunks', openBlocks())
+          const tail = breakStream(agent, detector, textBreaker.repeatedChars, textBreaker.trippedBy ?? 'identical-chunks', openBlocks())
           if (tail === null) continue
           for (const c of tail) yield c
           return
@@ -661,7 +675,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
         // harness turn loop never breaks. This is the only detector here that
         // can end such a turn, and it must run mid-stream to do it.
         if (chunk.type === 'reasoning-delta' && reasoningBreaker.push(chunk.text)) {
-          const tail = breakStream(agent, reasoningBreaker.repeatedChars, reasoningBreaker.trippedBy ?? 'reasoning-cycle', openBlocks())
+          const tail = breakStream(agent, detector, reasoningBreaker.repeatedChars, reasoningBreaker.trippedBy ?? 'reasoning-cycle', openBlocks())
           if (tail === null) continue
           for (const c of tail) yield c
           return

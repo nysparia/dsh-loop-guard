@@ -24,6 +24,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
 import { markAgentLoopRequest, BlockAssembler } from '@deepseek-ai/dsh-llm'
@@ -183,6 +184,25 @@ test('`maxRepeatedReasoningCycleChars: 0` disables the reasoning rule', () => {
   let tripped = false
   for (const piece of loop.text.match(/[\s\S]{1,32}/g)) if (breaker.push(piece)) { tripped = true; break }
   assert.equal(tripped, false)
+})
+
+test('the cycle rule does not retain reasoning when it is disabled', () => {
+  // With the cycle rule off, the full reasoning text is never read; keeping it
+  // would grow without bound for the lifetime of a long call.
+  const breaker = new ReasoningLoopBreaker({ ...CONFIG, maxRepeatedReasoningCycleChars: 0 })
+  for (let i = 0; i < 10000; i++) breaker.push('x')
+  assert.equal(breaker.reasoning, '', 'disabled cycle rule must not accumulate the full text')
+  assert.equal(breaker.emittedChars, 10000)
+})
+
+test('a long non-repeating reasoning call stays linear', { timeout: 2000 }, () => {
+  // The cycle scan used to flatten the growing accumulated string on every
+  // stride, making a long healthy call O(n²). A bounded scan tail keeps it
+  // linear; this is the regression guard for that.
+  const breaker = new ReasoningLoopBreaker({ ...CONFIG, maxRepeatedReasoningCycleChars: 4096 })
+  const text = randomBytes(100000).toString('base64')
+  for (let i = 0; i < text.length; i += 2) breaker.push(text.slice(i, i + 2))
+  assert.equal(breaker.tripped, false)
 })
 
 test('the breaker trips exactly once', () => {
@@ -540,6 +560,32 @@ test('the continuation is never an empty message', async () => {
   const blocks = agent.followups[0].content
   assert.ok(blocks.length > 0, 'must carry at least one block')
   assert.ok(blocks.every((b) => (b.text ?? '').length > 0), 'no empty text block')
+})
+
+test('breakCorrection and resumeAfterBreak together deliver the correction once', async () => {
+  // `breakCorrection` steers the agent, which opens the next turn and claims
+  // that message. Scheduling a follow-up as well would deliver the same
+  // correction twice: once as the steer, once after the turn goes idle.
+  const agent = resumeAgent()
+  const { ctx, listeners } = chainContext(agent)
+  plugin.apply(ctx, { ...CONFIG, resumeAfterBreak: true, breakCorrection: true })
+  const options = markAgentLoopRequest({ sessionId: 's1', provider: 'p', model: 'm', messages: [] })
+  await runChain(listeners, options, () => reasoningStream(BLEED))
+  await agent.finishTurn()
+  assert.equal(agent.steered.length, 1, 'the steer carries the correction')
+  assert.equal(agent.followups.length, 0, 'no duplicate follow-up')
+})
+
+test('mid-stream breaks respect maxFires', async () => {
+  // The breakers are per-call, so without a shared budget a model that loops on
+  // every call would be cut and steered forever.
+  const steered = []
+  const agent = { steer: (m) => steered.push(m), inject: () => {}, cancel: () => {} }
+  const { ctx, listeners } = chainContext(agent)
+  plugin.apply(ctx, { ...CONFIG, maxFires: 2 })
+  const options = markAgentLoopRequest({ sessionId: 's1', provider: 'p', model: 'm', messages: [] })
+  for (let i = 0; i < 5; i++) await runChain(listeners, options, () => reasoningStream(BLEED))
+  assert.equal(steered.length, 2, 'the per-agent reaction budget caps mid-stream breaks')
 })
 
 test('resumeAfterBreak is off by default', async () => {

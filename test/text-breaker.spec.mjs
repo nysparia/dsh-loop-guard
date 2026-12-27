@@ -78,6 +78,22 @@ test('the detector tracks emitted characters for the break report', () => {
   assert.equal(d.emittedChars, 5)
 })
 
+test('the chunk rule still fires after a long run of distinct deltas', () => {
+  const d = new TextRepetitionDetector({ ...CONFIG, maxRepeatedText: 3 })
+  for (let i = 0; i < 10000; i++) assert.equal(d.push(`chunk-${i}`), false)
+  assert.equal(d.push('tick'), false)
+  assert.equal(d.push('tick'), false)
+  assert.equal(d.push('tick'), true)
+})
+
+test('the chunk rule does not retain every delta', () => {
+  // A long healthy call must not keep the whole chunk list alive; the trailing
+  // run is all the rule needs.
+  const d = new TextRepetitionDetector({ ...CONFIG, maxRepeatedText: 60 })
+  for (let i = 0; i < 10000; i++) d.push(`chunk-${i}`)
+  assert.equal(d.texts, undefined, 'the detector must not keep the whole chunk list')
+})
+
 test('`maxRepeatedText: 0` disables the breaker', () => {
   const d = new TextRepetitionDetector({ ...CONFIG, maxRepeatedText: 0 })
   for (let i = 0; i < 500; i++) assert.equal(d.push('tick'), false)

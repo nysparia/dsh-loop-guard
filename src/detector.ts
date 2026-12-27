@@ -840,6 +840,23 @@ export class LoopDetector {
     return reason
   }
 
+  /**
+   * Consume one reaction from the per-agent budget for a mid-stream break.
+   *
+   * The breakers run inside a single call and have no run counter of their own,
+   * so without this they would fire on every call forever: a model that loops
+   * every time would be cut, steered, and re-entered indefinitely. Sharing the
+   * same `maxFires` budget makes the documented "one agent may be reacted to
+   * `maxFires` times" true for both reaction paths.
+   *
+   * @returns `true` when the break may proceed, `false` once the budget is spent.
+   */
+  takeBreakFire(): boolean {
+    if (this.fires >= this.config.maxFires) return false
+    this.fires += 1
+    return true
+  }
+
   /** Forget every observation (used when a loop is judged broken by real output). */
   reset(): void {
     this.stalled = 0
@@ -1067,11 +1084,26 @@ export class ReasoningLoopBreaker {
   private tailChar = ''
   /** Length of the trailing run of `tailChar`. */
   private tailRun = 0
+  /**
+   * Bounded tail used for the cycle scan.
+   *
+   * `trailingCycle` only ever looks back `maxPeriod + max(minSpan, 2*maxPeriod)`
+   * characters, so scanning the whole accumulated string is unnecessary. Keeping
+   * a separate bounded tail also avoids flattening the growing `reasoning` rope
+   * on every stride, which made a long healthy call O(n²).
+   */
+  private cycleTail = ''
+  /** Characters of tail the cycle scan needs. */
+  private readonly cycleTailWindow: number
 
   /**
    * @param config - the resolved plugin configuration.
    */
-  constructor(private readonly config: ResolvedConfig) {}
+  constructor(private readonly config: ResolvedConfig) {
+    const maxPeriod = config.maxRepeatedReasoningCycleChars
+    const minSpan = config.minRepeatedReasoningCycleChars
+    this.cycleTailWindow = maxPeriod > 0 ? maxPeriod + Math.max(minSpan, 2 * maxPeriod) : 0
+  }
 
   /** Whether the breaker has already fired for this call. */
   get tripped(): boolean {
@@ -1116,7 +1148,10 @@ export class ReasoningLoopBreaker {
   push(text: string): boolean {
     if (this.broken) return false
     this.chars += text.length
-    this.reasoning += text
+    if (this.config.maxRepeatedReasoningCycleChars > 0) {
+      this.reasoning += text
+      this.cycleTail += text
+    }
     this.updateTailRun(text)
     if (this.pushLines(text)) {
       this.broken = true
@@ -1136,21 +1171,26 @@ export class ReasoningLoopBreaker {
       return true
     }
     if (this.config.maxRepeatedReasoningCycleChars <= 0) return false
+    // Keep the scan tail bounded. Trimming only once it has grown past the
+    // window by a stride amortizes the copy over the same stride the scan uses.
+    if (this.cycleTail.length > this.cycleTailWindow + CYCLE_CHECK_STRIDE) {
+      this.cycleTail = this.cycleTail.slice(-this.cycleTailWindow)
+    }
     // A trailing run at least as long as the period cap covers every candidate
     // period, so the cycle rule would skip them all. Skipping the scan also
     // avoids flattening the accumulated string on every stride for a long
     // divider run.
     if (this.tailRun >= this.config.maxRepeatedReasoningCycleChars) {
-      this.lastCycleCheck = this.reasoning.length
+      this.lastCycleCheck = this.chars
       return false
     }
     // Same fixed-stride scan as the visible-output rule: the check is bounded by
     // `minRepeatedReasoningCycleChars`, so a bleed that runs for hundreds of
     // thousands of characters is still scanned a bounded number of times.
-    if (this.reasoning.length - this.lastCycleCheck < CYCLE_CHECK_STRIDE) return false
-    this.lastCycleCheck = this.reasoning.length
+    if (this.chars - this.lastCycleCheck < CYCLE_CHECK_STRIDE) return false
+    this.lastCycleCheck = this.chars
     const span = trailingCycle(
-      this.reasoning,
+      this.cycleTail,
       this.config.maxRepeatedReasoningCycleChars,
       this.config.minRepeatedReasoningCycleChars,
     )
@@ -1253,7 +1293,6 @@ export class ReasoningLoopBreaker {
  * Free of Cordis types so the decision rule is unit-testable without a harness.
  */
 export class TextRepetitionDetector {
-  private texts: string[] = []
   private broken = false
   private visible = ''
   private lastCycleCheck = 0
@@ -1266,11 +1305,27 @@ export class TextRepetitionDetector {
   private tailChar = ''
   /** Length of the trailing run of `tailChar`. */
   private tailRun = 0
+  /** Normalized payload of the last visible delta, for the chunk rule. */
+  private lastChunk = ''
+  /** Length of the trailing run of identical normalized deltas. */
+  private chunkRun = 0
+  /**
+   * Bounded tail used for the cycle scan; see
+   * {@link ReasoningLoopBreaker.cycleTail} for why the full string is not
+   * scanned on every stride.
+   */
+  private cycleTail = ''
+  /** Characters of tail the cycle scan needs. */
+  private readonly cycleTailWindow: number
 
   /**
    * @param config - the resolved plugin configuration.
    */
-  constructor(private readonly config: ResolvedConfig) {}
+  constructor(private readonly config: ResolvedConfig) {
+    const maxPeriod = config.maxRepeatedCycleChars
+    const minSpan = config.minRepeatedCycleChars
+    this.cycleTailWindow = maxPeriod > 0 ? maxPeriod + Math.max(minSpan, 2 * maxPeriod) : 0
+  }
 
   /** Whether the breaker has already fired for this call. */
   get tripped(): boolean {
@@ -1319,16 +1374,24 @@ export class TextRepetitionDetector {
     if (this.config.maxRepeatedText <= 0 && this.config.maxRepeatedCycleChars <= 0
       && this.config.maxRepeatedTextLineChars <= 0) return false
     this.updateTailRun(text)
-    this.texts.push(text)
-    if (this.config.maxRepeatedText > 0
-      && this.texts.length >= this.config.maxRepeatedText
-      && countRepeatedText(this.texts) >= this.config.maxRepeatedText) {
-      this.broken = true
-      this.reason = 'identical-chunks'
-      // The run of identical deltas IS the repetition; multiply by the payload
-      // length so the figure is comparable with the cycle rule's span.
-      this.repeated = countRepeatedText(this.texts) * text.length
-      return true
+    if (this.config.maxRepeatedText > 0) {
+      // Track the trailing run incrementally instead of retaining every delta:
+      // a long healthy call would otherwise keep the whole chunk list alive for
+      // the lifetime of the call, and the run is all this rule ever needs.
+      const normalized = text.trim()
+      if (normalized === this.lastChunk) this.chunkRun += 1
+      else {
+        this.lastChunk = normalized
+        this.chunkRun = 1
+      }
+      if (this.chunkRun >= this.config.maxRepeatedText) {
+        this.broken = true
+        this.reason = 'identical-chunks'
+        // The run of identical deltas IS the repetition; multiply by the payload
+        // length so the figure is comparable with the cycle rule's span.
+        this.repeated = this.chunkRun * text.length
+        return true
+      }
     }
     // The phrase-pool rule. Fed before the cycle scan and independent of it: a
     // reshuffled pool has no period at all, so the two rules cannot substitute
@@ -1348,20 +1411,24 @@ export class TextRepetitionDetector {
     }
     if (this.config.maxRepeatedCycleChars <= 0) return false
     this.visible += text
+    this.cycleTail += text
+    if (this.cycleTail.length > this.cycleTailWindow + CYCLE_CHECK_STRIDE) {
+      this.cycleTail = this.cycleTail.slice(-this.cycleTailWindow)
+    }
     // A trailing run at least as long as the period cap covers every candidate
     // period, so the cycle rule would skip them all. Skipping the scan also
     // avoids flattening the accumulated string on every stride for a long
     // divider run.
     if (this.tailRun >= this.config.maxRepeatedCycleChars) {
-      this.lastCycleCheck = this.visible.length
+      this.lastCycleCheck = this.chars
       return false
     }
     // The scan grows with the qualifying span, so run it on a fixed stride
     // rather than per delta: a bleed is hundreds of characters long and 32
     // characters of latency cost nothing next to the cost of not firing.
-    if (this.visible.length - this.lastCycleCheck < CYCLE_CHECK_STRIDE) return false
-    this.lastCycleCheck = this.visible.length
-    const span = trailingCycle(this.visible, this.config.maxRepeatedCycleChars, this.config.minRepeatedCycleChars)
+    if (this.chars - this.lastCycleCheck < CYCLE_CHECK_STRIDE) return false
+    this.lastCycleCheck = this.chars
+    const span = trailingCycle(this.cycleTail, this.config.maxRepeatedCycleChars, this.config.minRepeatedCycleChars)
     if (span === 0) return false
     this.broken = true
     this.reason = 'repeating-cycle'
