@@ -193,6 +193,20 @@ test('the analyzer accepts --max-repeated-reasoning-run', () => {
   assert.equal(analyzed.steps[0].wouldBreakBy, null)
 })
 
+test('the analyzer respects the shared maxFires budget for mid-stream breaks', () => {
+  // The plugin consumes one `maxFires` slot per mid-stream break and skips the
+  // post-call observation. The analyzer must mirror that order, or it reports
+  // breaks the installed guard no longer makes once the budget is spent.
+  const file = writeSession([
+    { type: 'assistant/attempt', seq: 0, time: 0, data: { turn: 0, step: 0, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+    { type: 'assistant/attempt', seq: 1, time: 1, data: { turn: 0, step: 1, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+    { type: 'assistant/attempt', seq: 2, time: 2, data: { turn: 0, step: 2, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+  ])
+  const { steps } = run(file, ['--max-fires', '2'])
+  assert.deepEqual(steps.map(s => s.wouldBreak), [true, true, false])
+  assert.equal(steps[2].wouldBreakBy, null)
+})
+
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {
   const dir = scratchDir()
   const file = join(dir, 'session.jsonl')

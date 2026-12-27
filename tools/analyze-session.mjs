@@ -345,8 +345,6 @@ const steps = readSteps(lines)
 const detector = new LoopDetector({ pollMs: 0, graceMs: 0, escalate: 'steer', ...config })
 const report = []
 for (const [index, step] of steps.entries()) {
-  const reason = detector.observe({ hasOutput: step.hasOutput, reasoning: step.reasoning })
-  const fire = detector.takeFire()
   const repeatRun = countRepeatedText(step.texts)
   // Every rule runs on the SAME input the plugin's breaker sees: text deltas
   // only, in stream order. This tool exists to answer "would the shipped breaker
@@ -373,6 +371,27 @@ for (const [index, step] of steps.entries()) {
   }
   const reasoningBreakBy = reasoningBrokeAt > 0 ? (reasoningBreaker.trippedBy ?? null) : null
   const cycleSpan = trailingCycle(step.texts.join(''), config.maxRepeatedCycleChars, config.minRepeatedCycleChars)
+  // Mirror the plugin's order: a mid-stream break consumes a fire and skips the
+  // post-call observation; only an abandoned break (budget exhausted) lets the
+  // call reach `observe`/`takeFire`. Without this the analyzer would report
+  // breaks the installed guard no longer makes once `maxFires` is spent.
+  let wouldBreakBy = textBreakBy ?? reasoningBreakBy
+  let brokeIn = textBreakBy !== null ? 'text' : reasoningBreakBy !== null ? 'reasoning' : null
+  let wouldBreak = wouldBreakBy !== null
+  let reason
+  let fire
+  if (wouldBreak) {
+    if (!detector.takeBreakFire()) {
+      wouldBreak = false
+      wouldBreakBy = null
+      brokeIn = null
+      reason = detector.observe({ hasOutput: step.hasOutput, reasoning: step.reasoning })
+      fire = detector.takeFire()
+    }
+  } else {
+    reason = detector.observe({ hasOutput: step.hasOutput, reasoning: step.reasoning })
+    fire = detector.takeFire()
+  }
   report.push({
     step: index + 1,
     turn: step.turn,
@@ -395,9 +414,9 @@ for (const [index, step] of steps.entries()) {
     // Which side broke, and where. A call can carry both a reasoning bleed and
     // visible output, so the two are reported separately rather than collapsed
     // into one boolean: `wouldBreakBy` names the rule, `brokeIn` names the side.
-    wouldBreak: textBreakBy !== null || reasoningBreakBy !== null,
-    wouldBreakBy: textBreakBy ?? reasoningBreakBy,
-    brokeIn: textBreakBy !== null ? 'text' : reasoningBreakBy !== null ? 'reasoning' : null,
+    wouldBreak,
+    wouldBreakBy,
+    brokeIn,
     reasoningBrokeAt,
     reasoningRepeatedChars: reasoningBreaker.repeatedChars,
   })
