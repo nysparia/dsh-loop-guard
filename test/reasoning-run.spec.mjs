@@ -122,6 +122,22 @@ test('single-character deltas still trip', () => {
   assert.equal(breaker.trippedBy, 'reasoning-run')
 })
 
+test('a custom threshold trips at that length', () => {
+  const config = { ...SHIPPED, maxRepeatedReasoningRunChars: 4 }
+  const breaker = trip('好'.repeat(16), config, 1)
+  assert.ok(breaker)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+  assert.equal(breaker.repeatedChars, 4)
+})
+
+test('a repeated emoji is caught by the cycle rule, not the run rule', () => {
+  // An emoji is two UTF-16 code units, so the trailing run of identical code
+  // units is 1 and the run rule does not fire; the cycle rule sees period 2.
+  const breaker = trip('😀'.repeat(1000))
+  assert.ok(breaker)
+  assert.equal(breaker.trippedBy, 'reasoning-cycle')
+})
+
 test('an empty delta is a no-op', () => {
   const breaker = new ReasoningLoopBreaker(SHIPPED)
   assert.equal(breaker.push(''), false)
@@ -234,4 +250,18 @@ test('an open tool-call block aborts the run break instead of committing it', as
   assert.ok(!out.some((c) => c.type === 'finish'), 'no finish may be synthesized')
   assert.equal(out.at(-1).type, 'reasoning-delta', 'the stream must be left running')
   assert.ok(warnings.some((w) => w.includes('non-text block is open')))
+})
+
+test('a run split across reasoning blocks still trips', async () => {
+  const { stream } = host()
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    ...reasoningChunks('好'.repeat(1024), 32, 0).slice(1),
+    { type: 'block-end', index: 0 },
+    { type: 'block-start', index: 1, blockType: 'reasoning' },
+    ...reasoningChunks('好'.repeat(1024), 32, 1).slice(1),
+  ]
+  const out = await drive(stream, chunks)
+  assert.equal(out.at(-1).type, 'finish')
+  assert.equal(out.at(-1).reason.kind, 'stop')
 })

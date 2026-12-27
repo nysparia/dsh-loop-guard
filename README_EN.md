@@ -281,6 +281,8 @@ interface Config {
   minRepeatedReasoningLineCoverage?: number
   /** How concentrated the line vocabulary must be: average sightings per distinct line. Default 4. */
   minRepeatedReasoningLineConcentration?: number
+  /** A run of one repeated character in the REASONING that ends the stream. 0 disables. Default 2048. */
+  maxRepeatedReasoningRunChars?: number
   /** Repeated-LINE characters in the **visible output** that end the stream — the text-side mirror of the reasoning rule. 0 disables. Default 2048. */
   maxRepeatedTextLineChars?: number
   /** Share of counted visible-output characters that must sit in repeated lines. Default 0.6. */
@@ -404,6 +406,7 @@ The two rules are **complementary**, not redundant:
 | Visible output: phrase pool, reshuffled | `text-lines` |
 | Reasoning: short verbatim period | `reasoning-cycle` |
 | Reasoning: phrase pool, reshuffled | `reasoning-lines` |
+| Reasoning: single-character run | `reasoning-run` |
 
 ### Why visible output needed its own rule (v1.0.5)
 
@@ -480,6 +483,7 @@ N is the **repetition size** — how much of the call was actually repetition (f
 | --- | --- |
 | `reasoning-cycle` / `repeating-cycle` | the length of the periodic tail |
 | `reasoning-lines` | the characters sitting in lines seen more than once |
+| `reasoning-run` | the length of the trailing single-character run |
 | `identical-chunks` | the trailing identical run, times the payload length |
 
 It is **not** the call's total length. An earlier version reported the total, which overstated the repetition by **1.6x-10.1x** (median 1.9x) across 17 measured firings — the worst case claimed "5,792 characters repeated" when only 575 had.

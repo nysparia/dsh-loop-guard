@@ -270,6 +270,8 @@ interface Config {
   minRepeatedReasoningLineCoverage?: number
   /** 行词汇的集中度：平均每行重复几次。低于此值不算短语池。默认 4。 */
   minRepeatedReasoningLineConcentration?: number
+  /** 推理里连续同一个字符重复到多少字符就切断（单字符 run）。0 关闭。默认 2048。 */
+  maxRepeatedReasoningRunChars?: number
   /** 可见输出里「重复行」累计到多少字符就切断——**推理侧那条的文本侧镜像**。0 关闭。默认 2048。 */
   maxRepeatedTextLineChars?: number
   /** 可见输出重复行占比要达到多少才判定。默认 0.6。 */
@@ -409,6 +411,7 @@ Let me write. / Go. / Executing. / OK. / Let me read the README section. / Go. /
 | 可见输出：短语池重排 | `text-lines` |
 | 推理：短句精确周期 | `reasoning-cycle` |
 | 推理：短语池重排 | `reasoning-lines` |
+| 推理：单字符连续重复 | `reasoning-run` |
 
 ### 文本侧为什么需要单独一条（v1.0.5）
 
@@ -485,6 +488,7 @@ N 是**重复量**，即这次调用里真正重复的字符数（1.0.3 修正�
 |---|---|
 | `reasoning-cycle` / `repeating-cycle` | 尾部那段周期重复的长度 |
 | `reasoning-lines` | 落在「出现过两次以上的行」里的字符数 |
+| `reasoning-run` | 尾部连续相同字符的长度 |
 | `identical-chunks` | 尾部相同 chunk 的次数 × 单个长度 |
 
 **不是**这次调用的总长度。早先的版本错误地报总长度，实测在 17 个真实触发点上把重复量夸大了 **1.6~10.1 倍**（中位 1.9 倍）——最坏的一次说「重复了 5,792 字符」，实际只重复了 575 字符。

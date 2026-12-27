@@ -175,6 +175,14 @@ test('the analyzer reports a single-character run as reasoning-run', () => {
   assert.equal(steps[0].brokeIn, 'reasoning')
 })
 
+test('the analyzer text summary counts reasoning-run', () => {
+  const file = writeSession([
+    { type: 'assistant/attempt', seq: 0, time: 0, data: { turn: 0, step: 0, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+  ])
+  const out = execFileSync(process.execPath, [ANALYZER, file, '--min-chars', '8', '--threshold', '2'], { encoding: 'utf8' })
+  assert.match(out, /by a single-character run/)
+})
+
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {
   const dir = scratchDir()
   const file = join(dir, 'session.jsonl')

@@ -222,6 +222,22 @@ test('the "reasoning side only" README example disables every visible-output rul
   }
 })
 
+test('every maxRepeated* schema field is documented in both READMEs', () => {
+  // The config block in each README is the user-facing list of knobs. A new
+  // rule that is not documented there is invisible to anyone configuring the
+  // plugin, so derive the list from the schema and require both files to carry
+  // every field.
+  const source = readFileSync(join(ROOT, 'src/index.ts'), 'utf8')
+  const gating = [...source.matchAll(/^\s{2}(maxRepeated\w+): z\.number\(\)/gm)].map((m) => m[1])
+  assert.ok(gating.length >= 5, `expected the rule-gating fields, found: ${gating.join(', ') || '(none)'}`)
+  for (const file of ['README.md', 'README_EN.md']) {
+    const text = readFileSync(join(ROOT, file), 'utf8')
+    for (const field of gating) {
+      assert.ok(text.includes(field), `${file} must document ${field}`)
+    }
+  }
+})
+
 test('the READMEs do not promise the agent is never cancelled', () => {
   // `escalate: cancel` calls `agent.cancel()`, and the same README documents that
   // setting two sections later. An unqualified "never calls agent.cancel()" is
