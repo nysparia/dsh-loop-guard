@@ -183,6 +183,16 @@ test('the analyzer text summary counts reasoning-run', () => {
   assert.match(out, /by a single-character run/)
 })
 
+test('the analyzer accepts --max-repeated-reasoning-run', () => {
+  const file = writeSession([
+    { type: 'assistant/attempt', seq: 0, time: 0, data: { turn: 0, step: 0, stream: [{ type: 'reasoning-chunks', time0: 0, texts: [[0, '好'.repeat(4096)]] }] } },
+  ])
+  const out = execFileSync(process.execPath, [ANALYZER, file, '--json', '--min-chars', '8', '--threshold', '2', '--max-repeated-reasoning-run', '0'], { encoding: 'utf8' })
+  const analyzed = JSON.parse(out)
+  assert.equal(analyzed.config.maxRepeatedReasoningRunChars, 0)
+  assert.equal(analyzed.steps[0].wouldBreakBy, null)
+})
+
 test('analyzer survives unrelated and malformed lines without losing the steps', () => {
   const dir = scratchDir()
   const file = join(dir, 'session.jsonl')
