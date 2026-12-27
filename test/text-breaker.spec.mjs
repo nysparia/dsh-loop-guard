@@ -514,3 +514,15 @@ test('the real 172-period bleed is cut mid-stream through apply()', async () => 
   assert.equal(out.at(-1).reason.kind, 'stop')
   assert.equal(agent.steered.length, 1)
 })
+
+test('a long divider run stays linear', { timeout: 1000 }, () => {
+  // The cycle scan runs on a fixed stride over the growing visible text. A
+  // trailing run at least as long as the period cap covers every candidate
+  // period, so the scan can be skipped; without that skip a 1M-character
+  // divider line is O(n²) and takes seconds.
+  const config = { ...plugin.Config({}), maxRepeatedText: 0, maxRepeatedTextLineChars: 0 }
+  const breaker = new TextRepetitionDetector(config)
+  const text = '='.repeat(1_000_000)
+  for (let i = 0; i < text.length; i += 32) breaker.push(text.slice(i, i + 32))
+  assert.equal(breaker.tripped, false)
+})

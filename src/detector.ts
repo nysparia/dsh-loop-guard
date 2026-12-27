@@ -1262,6 +1262,10 @@ export class TextRepetitionDetector {
   private repeated = 0
   /** The phrase-pool accumulator for the `text-lines` rule. */
   private readonly pool = new PhrasePool()
+  /** Last visible character seen, for the cycle-scan skip. */
+  private tailChar = ''
+  /** Length of the trailing run of `tailChar`. */
+  private tailRun = 0
 
   /**
    * @param config - the resolved plugin configuration.
@@ -1314,6 +1318,7 @@ export class TextRepetitionDetector {
     this.chars += text.length
     if (this.config.maxRepeatedText <= 0 && this.config.maxRepeatedCycleChars <= 0
       && this.config.maxRepeatedTextLineChars <= 0) return false
+    this.updateTailRun(text)
     this.texts.push(text)
     if (this.config.maxRepeatedText > 0
       && this.texts.length >= this.config.maxRepeatedText
@@ -1343,6 +1348,14 @@ export class TextRepetitionDetector {
     }
     if (this.config.maxRepeatedCycleChars <= 0) return false
     this.visible += text
+    // A trailing run at least as long as the period cap covers every candidate
+    // period, so the cycle rule would skip them all. Skipping the scan also
+    // avoids flattening the accumulated string on every stride for a long
+    // divider run.
+    if (this.tailRun >= this.config.maxRepeatedCycleChars) {
+      this.lastCycleCheck = this.visible.length
+      return false
+    }
     // The scan grows with the qualifying span, so run it on a fixed stride
     // rather than per delta: a bleed is hundreds of characters long and 32
     // characters of latency cost nothing next to the cost of not firing.
@@ -1359,6 +1372,25 @@ export class TextRepetitionDetector {
       this.config.minRepeatedCycleChars,
     ) || span
     return true
+  }
+
+  /**
+   * Fold one delta into the trailing single-character run.
+   *
+   * Mirrors {@link ReasoningLoopBreaker.updateTailRun}: only the delta's own
+   * trailing run is walked, so the cost is O(1) for the usual short delta and
+   * never a rescan of the accumulated visible text.
+   *
+   * @param text - the delta's text.
+   */
+  private updateTailRun(text: string): void {
+    if (text.length === 0) return
+    const last = text.charAt(text.length - 1)
+    let run = 1
+    while (run < text.length && text[text.length - 1 - run] === last) run++
+    if (run === text.length && last === this.tailChar) this.tailRun += run
+    else this.tailRun = run
+    this.tailChar = last
   }
 }
 
