@@ -138,6 +138,36 @@ test('a repeated emoji is caught by the cycle rule, not the run rule', () => {
   assert.equal(breaker.trippedBy, 'reasoning-cycle')
 })
 
+test('letters and digits are not dividers', () => {
+  for (const ch of ['a', '0', 'あ']) {
+    const breaker = trip(ch.repeat(4096))
+    assert.ok(breaker, `${ch} must trip`)
+    assert.equal(breaker.trippedBy, 'reasoning-run')
+  }
+})
+
+test('a newline resets the run', () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  assert.equal(breaker.push('好'.repeat(1500)), false)
+  assert.equal(breaker.push('\n'), false)
+  assert.equal(breaker.push('好'.repeat(1500)), false)
+  assert.equal(breaker.tripped, false)
+})
+
+test('a threshold of 1 trips on the first non-divider character', () => {
+  const config = { ...SHIPPED, maxRepeatedReasoningRunChars: 1 }
+  const breaker = trip('好', config, 1)
+  assert.ok(breaker)
+  assert.equal(breaker.trippedBy, 'reasoning-run')
+})
+
+test('a long divider run stays linear', { timeout: 1000 }, () => {
+  const breaker = new ReasoningLoopBreaker(SHIPPED)
+  const text = '='.repeat(1_000_000)
+  for (let i = 0; i < text.length; i += 32) breaker.push(text.slice(i, i + 32))
+  assert.equal(breaker.tripped, false)
+})
+
 test('an empty delta is a no-op', () => {
   const breaker = new ReasoningLoopBreaker(SHIPPED)
   assert.equal(breaker.push(''), false)

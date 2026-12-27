@@ -311,7 +311,7 @@ interface Config {
     maxRepeatedText: 0                 # 关掉 identical-chunks
     maxRepeatedCycleChars: 0           # 关掉 repeating-cycle
     maxRepeatedTextLineChars: 0        # 关掉 text-lines
-    # 连推理侧的短语池也关掉、只留 reasoning-cycle 一条，再加：
+    # 连推理侧的短语池也关掉、只留 reasoning-cycle / reasoning-run，再加：
     # maxRepeatedReasoningLineChars: 0
 
 # 4. 硬停：不 steer，直接中止回合（默认 steer）

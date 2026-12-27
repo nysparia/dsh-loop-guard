@@ -271,7 +271,7 @@ interface Config {
   maxRepeatedCycleChars?: number
   /** Shortest visible-output tail that must repeat before the cycle rule fires. Default 256. */
   minRepeatedCycleChars?: number
-  /** Longest repeating period of the REASONING, in chars — **the rule that ends #5976**. 0 disables. Default 512. */
+  /** Longest repeating period of the REASONING, in chars — **the rule that ends #5976**. 0 disables. Default 4096. */
   maxRepeatedReasoningCycleChars?: number
   /** Shortest reasoning tail that must repeat before the reasoning rule fires. Default 512. */
   minRepeatedReasoningCycleChars?: number
@@ -322,7 +322,7 @@ After editing the profile's `cordis.patch.yml`, **restart `dsh web`** for the ch
     maxRepeatedText: 0                 # disable identical-chunks
     maxRepeatedCycleChars: 0           # disable repeating-cycle
     maxRepeatedTextLineChars: 0        # disable text-lines
-    # To also drop the reasoning-side phrase pool, keeping only reasoning-cycle:
+    # To also drop the reasoning-side phrase pool, keeping only reasoning-cycle / reasoning-run:
     # maxRepeatedReasoningLineChars: 0
 
 # 4. Hard stop: no steer, abort the turn (default steer)

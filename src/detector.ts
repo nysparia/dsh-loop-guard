@@ -577,6 +577,11 @@ class PhrasePool {
   /** Fold one delta in, counting only the lines it completes. */
   push(text: string): void {
     this.partial += text
+    // `partial` never contains a newline after this method returns, so a delta
+    // without one cannot complete a line. Skipping the scan keeps a long
+    // no-newline run linear instead of rescanning the growing partial on every
+    // delta.
+    if (!text.includes('\n')) return
     let idx: number
     while ((idx = this.partial.indexOf('\n')) >= 0) {
       this.addLine(this.partial.slice(0, idx).trim())
@@ -926,14 +931,18 @@ export function countRepeatedText(texts: readonly string[]): number {
  * measured 73x faster on the bleed above.
  *
  * @param text - the accumulated output of one call.
- * @returns the trailing run length in characters (`0` for empty text).
+ * @param cap - stop counting once the run reaches this length. The callers only
+ *   need to know whether the run covers a candidate period, so an unbounded walk
+ *   over a long divider line would be O(n²) across the fixed-stride scans.
+ * @returns the trailing run length in characters, capped at `cap` (`0` for empty text).
  */
-function trailingRunLength(text: string): number {
+function trailingRunLength(text: string, cap = Infinity): number {
   const len = text.length
   if (len === 0) return 0
   const last = text[len - 1]
+  const limit = Math.min(len, cap)
   let run = 1
-  while (run < len && text[len - 1 - run] === last) run++
+  while (run < limit && text[len - 1 - run] === last) run++
   return run
 }
 
@@ -941,7 +950,10 @@ function trailingRunLength(text: string): number {
 export function trailingCycle(text: string, maxPeriod: number, minSpan: number): number {
   if (maxPeriod < 1) return 0
   const len = text.length
-  const tailRun = trailingRunLength(text)
+  const tailRun = trailingRunLength(text, maxPeriod)
+  // A run at least as long as the cap covers every candidate period, so every
+  // period is skipped by the one-character guard below.
+  if (tailRun >= maxPeriod) return 0
   for (let period = 1; period <= maxPeriod; period++) {
     // A template of one repeated character is not a cycle — see the guard above.
     if (tailRun >= period) continue
@@ -979,7 +991,8 @@ export function trailingCycle(text: string, maxPeriod: number, minSpan: number):
 export function periodicTailSpan(text: string, maxPeriod: number, minSpan: number): number {
   if (maxPeriod < 1) return 0
   const len = text.length
-  const tailRun = trailingRunLength(text)
+  const tailRun = trailingRunLength(text, maxPeriod)
+  if (tailRun >= maxPeriod) return 0
   for (let period = 1; period <= maxPeriod; period++) {
     if (tailRun >= period) continue
     const need = Math.max(minSpan, 2 * period) - period
@@ -1123,6 +1136,14 @@ export class ReasoningLoopBreaker {
       return true
     }
     if (this.config.maxRepeatedReasoningCycleChars <= 0) return false
+    // A trailing run at least as long as the period cap covers every candidate
+    // period, so the cycle rule would skip them all. Skipping the scan also
+    // avoids flattening the accumulated string on every stride for a long
+    // divider run.
+    if (this.tailRun >= this.config.maxRepeatedReasoningCycleChars) {
+      this.lastCycleCheck = this.reasoning.length
+      return false
+    }
     // Same fixed-stride scan as the visible-output rule: the check is bounded by
     // `minRepeatedReasoningCycleChars`, so a bleed that runs for hundreds of
     // thousands of characters is still scanned a bounded number of times.
