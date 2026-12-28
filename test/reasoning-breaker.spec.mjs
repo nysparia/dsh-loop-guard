@@ -67,6 +67,8 @@ const CONFIG = {
   maxRepeatedReasoningRunChars: 0,
   breakCode: 'REPETITIVE_OUTPUT',
   breakCorrection: true,
+  providers: [],
+  models: [],
 }
 
 /**
